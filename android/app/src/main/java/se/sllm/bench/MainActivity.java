@@ -7,7 +7,7 @@ import android.widget.*;
 import java.io.*;
 import java.util.*;
 public class MainActivity extends Activity {
- TextView log; Button pick, run, download; Spinner sizes, quants; CheckBox[] modes; volatile boolean cancelled; File model; volatile Process process;
+ TextView log; Button pick, run, download; Spinner sizes, quants; CheckBox[] modes; volatile boolean cancelled; boolean busy; File model; volatile Process process;
  void show(String s){runOnUiThread(()->log.setText(s));}
  public void onCreate(Bundle b){super.onCreate(b); LinearLayout l=new LinearLayout(this);l.setOrientation(1);l.setPadding(24,48,24,24);
  sizes=new Spinner(this); sizes.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"0.5B","1.5B","3B","7B"}));l.addView(sizes);sizes.setSelection(2);
@@ -18,8 +18,10 @@ public class MainActivity extends Activity {
  modes=new CheckBox[labels.length];for(int i=0;i<labels.length;i++){modes[i]=new CheckBox(this);modes[i].setText(labels[i]);modes[i].setChecked(true);l.addView(modes[i]);}
  Button stop=new Button(this);stop.setText("Stop");l.addView(stop);stop.setOnClickListener(v->{cancelled=true;Process p=process;if(p!=null)p.destroy();});
  log=new TextView(this);log.setText("Select or download a GGUF model. Default prompt: 8192 tokens. Unsupported hardware modes are skipped.");ScrollView sc=new ScrollView(this);sc.addView(log);l.addView(sc,new LinearLayout.LayoutParams(-1,0,1));setContentView(l);
+ android.widget.AdapterView.OnItemSelectedListener listener=new android.widget.AdapterView.OnItemSelectedListener(){public void onItemSelected(android.widget.AdapterView<?> parent,android.view.View view,int position,long id){if(!busy)refreshCache();}public void onNothingSelected(android.widget.AdapterView<?> parent){}};
+ sizes.setOnItemSelectedListener(listener);quants.setOnItemSelectedListener(listener);refreshCache();
  pick.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,1);});
- run.setOnClickListener(v->{boolean[] selected=new boolean[modes.length];for(int i=0;i<modes.length;i++)selected[i]=modes[i].isChecked();cancelled=false;run.setEnabled(false);pick.setEnabled(false);download.setEnabled(false);new Thread(()->{try{
+ run.setOnClickListener(v->{boolean[] selected=new boolean[modes.length];for(int i=0;i<modes.length;i++)selected[i]=modes[i].isChecked();cancelled=false;setBusy(true);run.setEnabled(false);pick.setEnabled(false);download.setEnabled(false);new Thread(()->{try{
  StringBuilder report=new StringBuilder();
  for(int i=0;i<selected.length&&!cancelled;i++){if(!selected[i])continue;
  report.append("\n=== ").append(labels[i]).append(" ===\n");
@@ -36,16 +38,20 @@ public class MainActivity extends Activity {
  int code=process.waitFor();process=null;report.append("Exit: ").append(code).append(i==0?"":"; inspect Vulkan placement logs; hardware utilization not independently verified").append('\n');show(report.toString());
  }
  try(FileWriter writer=new FileWriter(new File(getFilesDir(),"benchmark-last.txt"))){writer.write(report.toString());}
- }catch(Exception e){show(e.toString());}finally{process=null;runOnUiThread(()->{run.setEnabled(true);pick.setEnabled(true);download.setEnabled(true);});}}).start();});
+ }catch(Exception e){show(e.toString());}finally{process=null;runOnUiThread(()->{setBusy(false);run.setEnabled(true);pick.setEnabled(true);download.setEnabled(true);});}}).start();});
  }
+ String selectedName(){return "qwen2.5-"+sizes.getSelectedItem().toString().toLowerCase(java.util.Locale.ROOT)+"-instruct-"+quants.getSelectedItem().toString().toLowerCase(java.util.Locale.ROOT)+".gguf";}
+ boolean validCache(File file){if(!file.isFile()||file.length()<24)return false;try(DataInputStream in=new DataInputStream(new FileInputStream(file))){return in.readInt()==0x47475546;}catch(IOException e){return false;}}
+ void refreshCache(){File file=new File(getFilesDir(),selectedName());boolean cached=validCache(file);model=cached?file:null;download.setText(cached?"Use downloaded model":"Download selected model");run.setEnabled(cached);show(cached?"Already downloaded: "+file.getName()+" ("+(file.length()/1048576)+" MiB)":"Not downloaded: "+file.getName());}
+ void setBusy(boolean value){busy=value;sizes.setEnabled(!value);quants.setEnabled(!value);}
  void downloadModel(){
  String size=sizes.getSelectedItem().toString(), quant=quants.getSelectedItem().toString();
  String name="qwen2.5-"+size.toLowerCase(java.util.Locale.ROOT)+"-instruct-"+quant.toLowerCase(java.util.Locale.ROOT)+".gguf";
  String url="https://huggingface.co/Qwen/Qwen2.5-"+size+"-Instruct-GGUF/resolve/main/"+name;
  File target=new File(getFilesDir(),name);
- if(target.isFile()&&target.length()>4){model=target;show("Cached model ready: "+name);run.setEnabled(true);return;}
+ if(validCache(target)){model=target;show("Cached model ready: "+name);run.setEnabled(true);return;}
  new AlertDialog.Builder(this).setTitle("Download "+size+" "+quant+"?").setMessage("Model files may use several GB of storage and data. Wi-Fi recommended.").setNegativeButton("Cancel",null).setPositiveButton("Download",(d,w)->{
- cancelled=false;download.setEnabled(false);pick.setEnabled(false);run.setEnabled(false);
+ cancelled=false;setBusy(true);download.setEnabled(false);pick.setEnabled(false);run.setEnabled(false);
  new Thread(()->{File tmp=new File(getFilesDir(),name+".part");java.net.HttpURLConnection conn=null;try{
  conn=(java.net.HttpURLConnection)new java.net.URL(url).openConnection();conn.setConnectTimeout(20000);conn.setReadTimeout(30000);conn.setInstanceFollowRedirects(true);
  if(conn.getResponseCode()!=200)throw new IOException("HTTP "+conn.getResponseCode()+" for "+name);
@@ -54,8 +60,8 @@ public class MainActivity extends Activity {
  if(cancelled||(total>0&&done!=total))throw new IOException("Incomplete download");
  try(DataInputStream in=new DataInputStream(new FileInputStream(tmp))){if(in.readInt()!=0x47475546)throw new IOException("Not a GGUF file");}
  if(!tmp.renameTo(target))throw new IOException("Could not save model");model=target;show("Ready: "+name+" ("+(done/1048576)+" MiB)");
- }catch(Exception e){show("Download failed: "+e.getMessage());}finally{if(conn!=null)conn.disconnect();tmp.delete();runOnUiThread(()->{download.setEnabled(true);pick.setEnabled(true);run.setEnabled(model!=null);});}}).start();
+ }catch(Exception e){show("Download failed: "+e.getMessage());}finally{if(conn!=null)conn.disconnect();tmp.delete();runOnUiThread(()->{setBusy(false);download.setEnabled(true);pick.setEnabled(true);run.setEnabled(model!=null);if(model!=null&&model.equals(target))download.setText("Use downloaded model");});}}).start();
  }).show();
  }
- protected void onActivityResult(int r,int c,Intent d){super.onActivityResult(r,c,d);if(r!=1||c!=RESULT_OK||d==null)return;pick.setEnabled(false);download.setEnabled(false);run.setEnabled(false);new Thread(()->{try{File tmp=new File(getFilesDir(),"model.tmp");try(InputStream in=getContentResolver().openInputStream(d.getData());OutputStream out=new FileOutputStream(tmp)){byte[] buf=new byte[1048576];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);}File target=new File(getFilesDir(),"model.gguf");if(!tmp.renameTo(target))throw new IOException("Model rename failed");model=target;show("Model ready: "+model.length()+" bytes");runOnUiThread(()->run.setEnabled(true));}catch(Exception e){show(e.toString());}finally{runOnUiThread(()->{pick.setEnabled(true);download.setEnabled(true);});}}).start();}
+ protected void onActivityResult(int r,int c,Intent d){super.onActivityResult(r,c,d);if(r!=1||c!=RESULT_OK||d==null)return;setBusy(true);pick.setEnabled(false);download.setEnabled(false);run.setEnabled(false);new Thread(()->{try{File tmp=new File(getFilesDir(),"model.tmp");try(InputStream in=getContentResolver().openInputStream(d.getData());OutputStream out=new FileOutputStream(tmp)){byte[] buf=new byte[1048576];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);}File target=new File(getFilesDir(),"model.gguf");if(!tmp.renameTo(target))throw new IOException("Model rename failed");model=target;show("Model ready: "+model.length()+" bytes");runOnUiThread(()->run.setEnabled(true));}catch(Exception e){show(e.toString());}finally{runOnUiThread(()->{setBusy(false);pick.setEnabled(true);download.setEnabled(true);});}}).start();}
 }
