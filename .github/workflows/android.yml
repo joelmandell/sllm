@@ -30,6 +30,14 @@ jobs:
           cmake --build /tmp/llama-build --target llama-bench -j 2
           mkdir -p android/app/src/main/jniLibs/arm64-v8a
           cp /tmp/llama-build/bin/llama-bench android/app/src/main/jniLibs/arm64-v8a/libbench.so
+      - name: Build Vulkan benchmark
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y glslc libvulkan-dev
+          export ANDROID_HOME="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          cmake -S /tmp/llama -B /tmp/llama-vulkan -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_static -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_LLAMAFILE=OFF -DLLAMA_OPENSSL=OFF -DLLAMA_CURL=OFF -DGGML_VULKAN=ON -DVulkan_GLSLC_EXECUTABLE=/usr/bin/glslc
+          cmake --build /tmp/llama-vulkan --target llama-bench -j 2
+          cp /tmp/llama-vulkan/bin/llama-bench android/app/src/main/jniLibs/arm64-v8a/libbench_vulkan.so
       - run: gradle -p android assembleDebug
       - uses: actions/upload-artifact@v4
         with:
