@@ -54,6 +54,16 @@ jobs:
             esac
           done
           test -f "$assets/libggml-htp-v79.so"
+      - name: Build independent Hexagon backend
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -v /tmp/llama:/workspace -w /workspace ghcr.io/snapdragon-toolchain/arm64-android:v0.8 bash -c 'cmake --preset arm64-android-snapdragon-release -B build-hexagon-only -DGGML_OPENCL=OFF -DBUILD_SHARED_LIBS=OFF -DGGML_BACKEND_DL=OFF && cmake --build build-hexagon-only --target llama-bench -j 2'
+          dest=android/app/src/main/jniLibs/arm64-v8a
+          cp /tmp/llama/build-hexagon-only/bin/llama-bench "$dest/libbench_hexagon.so"
+          readelf -d "$dest/libbench_hexagon.so" | tee /tmp/hexagon-needed.txt
+          if grep -Ei 'NEEDED.*(OpenCL|ggml-opencl)' /tmp/hexagon-needed.txt; then
+            echo "Unexpected OpenCL dependency in NPU-only executable"
+            exit 1
+          fi
       - run: gradle -p android assembleDebug
       - uses: actions/upload-artifact@v4
         with:
