@@ -28,7 +28,7 @@ public class MainActivity extends Activity {
  report.append("\n=== ").append(labels[i]).append(" ===\n");
  boolean hex=i==2||i==4||i==5||i==6;
  boolean snap=i!=0;
- String exe=getApplicationInfo().nativeLibraryDir+(i==0?"/libbench.so":snap?"/libbench_snapdragon.so":"/libbench_vulkan.so");
+ String exe=getApplicationInfo().nativeLibraryDir+(i==0?"/libbench.so":(i==2||i==4)?"/libbench_hexagon.so":snap?"/libbench_snapdragon.so":"/libbench_vulkan.so");
  if(!new File(exe).exists()){report.append("UNAVAILABLE: backend binary absent.\n");show(report.toString());continue;}
  int[][] attempts=i==0?new int[][]{{512,128}}:new int[][]{{128,32},{64,16},{32,8}};
  for(int[] batch:attempts){if(cancelled)break;boolean lost=false;
