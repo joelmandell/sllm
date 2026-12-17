@@ -7,11 +7,12 @@ import android.widget.*;
 import java.io.*;
 import java.util.*;
 public class MainActivity extends Activity {
- TextView log; Button pick, run, download; Spinner sizes, quants; CheckBox[] modes; volatile boolean cancelled; boolean busy; File model; volatile Process process;
+ TextView log; Button pick, run, download; Spinner sizes, quants, prompts; CheckBox[] modes; volatile boolean cancelled; boolean busy; File model; volatile Process process;
  void show(String s){runOnUiThread(()->log.setText(s));}
  public void onCreate(Bundle b){super.onCreate(b); LinearLayout l=new LinearLayout(this);l.setOrientation(1);l.setPadding(24,48,24,24);
  sizes=new Spinner(this); sizes.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"0.5B","1.5B","3B","7B"}));l.addView(sizes);sizes.setSelection(2);
  quants=new Spinner(this);quants.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Q4_K_M","Q5_K_M","Q8_0"}));l.addView(quants);
+ prompts=new Spinner(this);prompts.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"128","512","2048","8192"}));prompts.setSelection(3);l.addView(prompts);
  download=new Button(this);download.setText("Download / select Qwen2.5 Instruct");l.addView(download);download.setOnClickListener(v->downloadModel());
  pick=new Button(this);pick.setText("Import GGUF model");l.addView(pick);run=new Button(this);run.setText("Run selected benchmarks");run.setEnabled(false);l.addView(run);
  String[] labels={"CPU","GPU","NPU","CPU + GPU","CPU + NPU","GPU + NPU","CPU + GPU + NPU"};
@@ -21,21 +22,26 @@ public class MainActivity extends Activity {
  android.widget.AdapterView.OnItemSelectedListener listener=new android.widget.AdapterView.OnItemSelectedListener(){public void onItemSelected(android.widget.AdapterView<?> parent,android.view.View view,int position,long id){if(!busy)refreshCache();}public void onNothingSelected(android.widget.AdapterView<?> parent){}};
  sizes.setOnItemSelectedListener(listener);quants.setOnItemSelectedListener(listener);refreshCache();
  pick.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,1);});
- run.setOnClickListener(v->{boolean[] selected=new boolean[modes.length];for(int i=0;i<modes.length;i++)selected[i]=modes[i].isChecked();cancelled=false;setBusy(true);run.setEnabled(false);pick.setEnabled(false);download.setEnabled(false);new Thread(()->{try{
+ run.setOnClickListener(v->{int prompt=Integer.parseInt(prompts.getSelectedItem().toString());boolean[] selected=new boolean[modes.length];for(int i=0;i<modes.length;i++)selected[i]=modes[i].isChecked();cancelled=false;setBusy(true);run.setEnabled(false);pick.setEnabled(false);download.setEnabled(false);new Thread(()->{try{
  StringBuilder report=new StringBuilder();
  for(int i=0;i<selected.length&&!cancelled;i++){if(!selected[i])continue;
  report.append("\n=== ").append(labels[i]).append(" ===\n");
  if(i!=0&&i!=1&&i!=3){report.append("UNAVAILABLE: Qualcomm backend and cross-device scheduler not integrated.\n");show(report.toString());continue;}
  String exe=getApplicationInfo().nativeLibraryDir+(i==0?"/libbench.so":"/libbench_vulkan.so");
  if(!new File(exe).exists()){report.append("UNAVAILABLE: backend binary absent.\n");show(report.toString());continue;}
- ArrayList<String> args=new ArrayList<>(Arrays.asList(exe,"-m",model.getAbsolutePath(),"-ngl",i==0?"0":i==1?"99":"16","-p","8192","-n","128","-r","3","-o","json"));
+ int[][] attempts=i==0?new int[][]{{512,128}}:new int[][]{{128,32},{64,16},{32,8}};
+ for(int[] batch:attempts){if(cancelled)break;boolean lost=false;
+ ArrayList<String> args=new ArrayList<>(Arrays.asList(exe,"-m",model.getAbsolutePath(),"-ngl",i==0?"0":i==1?"99":"16","-p",String.valueOf(prompt),"-b",String.valueOf(batch[0]),"-ub",String.valueOf(batch[1]),"-n","128","-r","3","-o","json"));
  ProcessBuilder pb=new ProcessBuilder(args);
  pb.directory(getFilesDir());
  pb.environment().remove("GGML_BACKEND_PATH");
  pb.environment().put("LD_LIBRARY_PATH",getApplicationInfo().nativeLibraryDir);
- pb.redirectErrorStream(true);report.append("Starting native benchmark (8192 prompt tokens, 3 repetitions). Results may take several minutes.\n");show(report.toString());process=pb.start();
- try(BufferedReader reader=new BufferedReader(new InputStreamReader(process.getInputStream()))){String line;while((line=reader.readLine())!=null){report.append(line).append('\n');show(report.toString());}}
+ pb.redirectErrorStream(true);report.append("Starting native benchmark: prompt="+prompt+", batch="+batch[0]+", microbatch="+batch[1]+"; 3 repetitions.\n");show(report.toString());process=pb.start();
+ try(BufferedReader reader=new BufferedReader(new InputStreamReader(process.getInputStream()))){String line;while((line=reader.readLine())!=null){if(line.contains("DeviceLost")||line.contains("device lost"))lost=true;report.append(line).append('\n');show(report.toString());}}
  int code=process.waitFor();process=null;report.append("Exit: ").append(code).append(i==0?"":"; inspect Vulkan placement logs; hardware utilization not independently verified").append('\n');show(report.toString());
+ if(code==0||!lost||cancelled)break;
+ report.append("Vulkan device lost; retrying with smaller batch if available. Failed attempt is not a benchmark result.\n");show(report.toString());
+ }
  }
  try(FileWriter writer=new FileWriter(new File(getFilesDir(),"benchmark-last.txt"))){writer.write(report.toString());}
  }catch(Exception e){show(e.toString());}finally{process=null;runOnUiThread(()->{setBusy(false);run.setEnabled(true);pick.setEnabled(true);download.setEnabled(true);});}}).start();});
@@ -43,7 +49,7 @@ public class MainActivity extends Activity {
  String selectedName(){return "qwen2.5-"+sizes.getSelectedItem().toString().toLowerCase(java.util.Locale.ROOT)+"-instruct-"+quants.getSelectedItem().toString().toLowerCase(java.util.Locale.ROOT)+".gguf";}
  boolean validCache(File file){if(!file.isFile()||file.length()<24)return false;try(DataInputStream in=new DataInputStream(new FileInputStream(file))){return in.readInt()==0x47475546;}catch(IOException e){return false;}}
  void refreshCache(){File file=new File(getFilesDir(),selectedName());boolean cached=validCache(file);model=cached?file:null;download.setText(cached?"Use downloaded model":"Download selected model");run.setEnabled(cached);show(cached?"Already downloaded: "+file.getName()+" ("+(file.length()/1048576)+" MiB)":"Not downloaded: "+file.getName());}
- void setBusy(boolean value){busy=value;sizes.setEnabled(!value);quants.setEnabled(!value);}
+ void setBusy(boolean value){busy=value;sizes.setEnabled(!value);quants.setEnabled(!value);prompts.setEnabled(!value);}
  File ensureStorage() throws IOException {
  File dir=getFilesDir();
  if(dir==null)throw new IOException("Android returned no private storage directory");
