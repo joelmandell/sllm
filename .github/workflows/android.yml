@@ -40,6 +40,20 @@ jobs:
           cmake -S /tmp/llama -B /tmp/llama-vulkan -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_static -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_LLAMAFILE=OFF -DLLAMA_OPENSSL=OFF -DLLAMA_CURL=OFF -DGGML_VULKAN=ON -DVulkan_GLSLC_EXECUTABLE=/usr/bin/glslc -DVulkan_INCLUDE_DIR=/tmp/vulkan-headers/include -DVulkan_LIBRARY="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/28/libvulkan.so" -DCMAKE_CXX_FLAGS="-I/tmp/vulkan-headers/include -I/tmp/spirv-headers/include" -DCMAKE_C_FLAGS="-I/tmp/vulkan-headers/include -I/tmp/spirv-headers/include"
           cmake --build /tmp/llama-vulkan --target llama-bench -j 2
           cp /tmp/llama-vulkan/bin/llama-bench android/app/src/main/jniLibs/arm64-v8a/libbench_vulkan.so
+      - name: Build Snapdragon Hexagon and OpenCL
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -v /tmp/llama:/workspace -w /workspace ghcr.io/snapdragon-toolchain/arm64-android:v0.8 bash -c 'cp docs/backend/snapdragon/CMakeUserPresets.json . && cmake --preset arm64-android-snapdragon-release -B build-snapdragon && cmake --build build-snapdragon -j 2 && cmake --install build-snapdragon --prefix /workspace/pkg-android/llama.cpp'
+          dest=android/app/src/main/jniLibs/arm64-v8a
+          assets=android/app/src/main/assets/hexagon
+          mkdir -p "$dest" "$assets"
+          cp /tmp/llama/pkg-android/llama.cpp/bin/llama-bench "$dest/libbench_snapdragon.so"
+          for lib in /tmp/llama/pkg-android/llama.cpp/lib/*.so; do
+            case "$(basename "$lib")" in
+              libggml-htp-*) cp "$lib" "$assets/" ;;
+              *) cp "$lib" "$dest/" ;;
+            esac
+          done
+          test -f "$assets/libggml-htp-v79.so"
       - run: gradle -p android assembleDebug
       - uses: actions/upload-artifact@v4
         with:
