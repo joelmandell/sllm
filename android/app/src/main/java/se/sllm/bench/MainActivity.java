@@ -44,6 +44,13 @@ public class MainActivity extends Activity {
  boolean validCache(File file){if(!file.isFile()||file.length()<24)return false;try(DataInputStream in=new DataInputStream(new FileInputStream(file))){return in.readInt()==0x47475546;}catch(IOException e){return false;}}
  void refreshCache(){File file=new File(getFilesDir(),selectedName());boolean cached=validCache(file);model=cached?file:null;download.setText(cached?"Use downloaded model":"Download selected model");run.setEnabled(cached);show(cached?"Already downloaded: "+file.getName()+" ("+(file.length()/1048576)+" MiB)":"Not downloaded: "+file.getName());}
  void setBusy(boolean value){busy=value;sizes.setEnabled(!value);quants.setEnabled(!value);}
+ File ensureStorage() throws IOException {
+ File dir=getFilesDir();
+ if(dir==null)throw new IOException("Android returned no private storage directory");
+ if(!dir.isDirectory()&&!dir.mkdirs()&&!dir.isDirectory())throw new IOException("Cannot create storage directory: "+dir);
+ if(!dir.canWrite())throw new IOException("Storage directory is not writable: "+dir);
+ return dir;
+ }
  void downloadModel(){
  String size=sizes.getSelectedItem().toString(), quant=quants.getSelectedItem().toString();
  String name="qwen2.5-"+size.toLowerCase(java.util.Locale.ROOT)+"-instruct-"+quant.toLowerCase(java.util.Locale.ROOT)+".gguf";
@@ -52,7 +59,8 @@ public class MainActivity extends Activity {
  if(validCache(target)){model=target;show("Cached model ready: "+name);run.setEnabled(true);return;}
  new AlertDialog.Builder(this).setTitle("Download "+size+" "+quant+"?").setMessage("Model files may use several GB of storage and data. Wi-Fi recommended.").setNegativeButton("Cancel",null).setPositiveButton("Download",(d,w)->{
  cancelled=false;setBusy(true);download.setEnabled(false);pick.setEnabled(false);run.setEnabled(false);
- new Thread(()->{File tmp=new File(getFilesDir(),name+".part");java.net.HttpURLConnection conn=null;try{
+ new Thread(()->{File tmp=null;java.net.HttpURLConnection conn=null;try{
+ File dir=ensureStorage();tmp=File.createTempFile("gguf-download-", ".part",dir);
  conn=(java.net.HttpURLConnection)new java.net.URL(url).openConnection();conn.setConnectTimeout(20000);conn.setReadTimeout(30000);conn.setInstanceFollowRedirects(true);
  if(conn.getResponseCode()!=200)throw new IOException("HTTP "+conn.getResponseCode()+" for "+name);
  long total=conn.getContentLengthLong();if(total>0&&getFilesDir().getUsableSpace()<total+67108864L)throw new IOException("Not enough storage");
@@ -60,8 +68,8 @@ public class MainActivity extends Activity {
  if(cancelled||(total>0&&done!=total))throw new IOException("Incomplete download");
  try(DataInputStream in=new DataInputStream(new FileInputStream(tmp))){if(in.readInt()!=0x47475546)throw new IOException("Not a GGUF file");}
  if(!tmp.renameTo(target))throw new IOException("Could not save model");model=target;show("Ready: "+name+" ("+(done/1048576)+" MiB)");
- }catch(Exception e){show("Download failed: "+e.getMessage());}finally{if(conn!=null)conn.disconnect();tmp.delete();runOnUiThread(()->{setBusy(false);download.setEnabled(true);pick.setEnabled(true);run.setEnabled(model!=null);if(model!=null&&model.equals(target))download.setText("Use downloaded model");});}}).start();
+ }catch(Exception e){show("Download failed: "+e.getMessage());}finally{if(conn!=null)conn.disconnect();if(tmp!=null)tmp.delete();runOnUiThread(()->{setBusy(false);download.setEnabled(true);pick.setEnabled(true);run.setEnabled(model!=null);if(model!=null&&model.equals(target))download.setText("Use downloaded model");});}}).start();
  }).show();
  }
- protected void onActivityResult(int r,int c,Intent d){super.onActivityResult(r,c,d);if(r!=1||c!=RESULT_OK||d==null)return;setBusy(true);pick.setEnabled(false);download.setEnabled(false);run.setEnabled(false);new Thread(()->{try{File tmp=new File(getFilesDir(),"model.tmp");try(InputStream in=getContentResolver().openInputStream(d.getData());OutputStream out=new FileOutputStream(tmp)){byte[] buf=new byte[1048576];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);}File target=new File(getFilesDir(),"model.gguf");if(!tmp.renameTo(target))throw new IOException("Model rename failed");model=target;show("Model ready: "+model.length()+" bytes");runOnUiThread(()->run.setEnabled(true));}catch(Exception e){show(e.toString());}finally{runOnUiThread(()->{setBusy(false);pick.setEnabled(true);download.setEnabled(true);});}}).start();}
+ protected void onActivityResult(int r,int c,Intent d){super.onActivityResult(r,c,d);if(r!=1||c!=RESULT_OK||d==null)return;setBusy(true);pick.setEnabled(false);download.setEnabled(false);run.setEnabled(false);new Thread(()->{try{File tmp=File.createTempFile("gguf-import-", ".part",ensureStorage());try(InputStream in=getContentResolver().openInputStream(d.getData());OutputStream out=new FileOutputStream(tmp)){byte[] buf=new byte[1048576];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);}File target=new File(getFilesDir(),"model.gguf");if(!tmp.renameTo(target))throw new IOException("Model rename failed");model=target;show("Model ready: "+model.length()+" bytes");runOnUiThread(()->run.setEnabled(true));}catch(Exception e){show(e.toString());}finally{runOnUiThread(()->{setBusy(false);pick.setEnabled(true);download.setEnabled(true);});}}).start();}
 }
