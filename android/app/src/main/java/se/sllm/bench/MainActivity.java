@@ -31,9 +31,9 @@ public class MainActivity extends Activity {
  ArrayList<String> args=new ArrayList<>(Arrays.asList(exe,"-m",model.getAbsolutePath(),"-ngl",i==0?"0":i==1?"99":"16","-p","8192","-n","128","-r","3","-o","json"));
  ProcessBuilder pb=new ProcessBuilder(args);
  pb.directory(getFilesDir());
- pb.environment().put("GGML_BACKEND_PATH",getApplicationInfo().nativeLibraryDir);
+ pb.environment().remove("GGML_BACKEND_PATH");
  pb.environment().put("LD_LIBRARY_PATH",getApplicationInfo().nativeLibraryDir);
- pb.redirectErrorStream(true);process=pb.start();
+ pb.redirectErrorStream(true);report.append("Starting native benchmark (8192 prompt tokens, 3 repetitions). Results may take several minutes.\n");show(report.toString());process=pb.start();
  try(BufferedReader reader=new BufferedReader(new InputStreamReader(process.getInputStream()))){String line;while((line=reader.readLine())!=null){report.append(line).append('\n');show(report.toString());}}
  int code=process.waitFor();process=null;report.append("Exit: ").append(code).append(i==0?"":"; inspect Vulkan placement logs; hardware utilization not independently verified").append('\n');show(report.toString());
  }
