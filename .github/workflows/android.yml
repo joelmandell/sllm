@@ -64,7 +64,16 @@ jobs:
             echo "Unexpected OpenCL dependency in NPU-only executable"
             exit 1
           fi
-      - run: gradle -p android assembleDebug
+      - name: Package APK with diagnostics
+        run: |
+          df -h
+          free -h
+          du -ah android/app/src/main/jniLibs android/app/src/main/assets | sort -hr | head -60 || true
+          rm -rf /tmp/llama-build /tmp/llama-vulkan /tmp/llama
+          df -h
+          gradle -p android clean assembleDebug --no-daemon --stacktrace --info --max-workers=2 -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
+          ls -lh android/app/build/outputs/apk/debug/
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose android/app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
           name: sllm-benchmark-apk
