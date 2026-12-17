@@ -26,19 +26,26 @@ public class MainActivity extends Activity {
  StringBuilder report=new StringBuilder();
  for(int i=0;i<selected.length&&!cancelled;i++){if(!selected[i])continue;
  report.append("\n=== ").append(labels[i]).append(" ===\n");
- if(i!=0&&i!=1&&i!=3){report.append("UNAVAILABLE: Qualcomm backend and cross-device scheduler not integrated.\n");show(report.toString());continue;}
- String exe=getApplicationInfo().nativeLibraryDir+(i==0?"/libbench.so":"/libbench_vulkan.so");
+ boolean hex=i==2||i==4||i==5||i==6;
+ String exe=getApplicationInfo().nativeLibraryDir+(i==0?"/libbench.so":hex?"/libbench_snapdragon.so":"/libbench_vulkan.so");
  if(!new File(exe).exists()){report.append("UNAVAILABLE: backend binary absent.\n");show(report.toString());continue;}
  int[][] attempts=i==0?new int[][]{{512,128}}:new int[][]{{128,32},{64,16},{32,8}};
  for(int[] batch:attempts){if(cancelled)break;boolean lost=false;
- ArrayList<String> args=new ArrayList<>(Arrays.asList(exe,"-m",model.getAbsolutePath(),"-ngl",i==0?"0":i==1?"99":"16","-p",String.valueOf(prompt),"-b",String.valueOf(batch[0]),"-ub",String.valueOf(batch[1]),"-n","128","-r","3","-o","json"));
+ ArrayList<String> args=new ArrayList<>(Arrays.asList(exe,"-m",model.getAbsolutePath(),"-ngl",i==0?"0":(i==1||i==2||i==5)?"99":"16","-p",String.valueOf(prompt),"-b",String.valueOf(batch[0]),"-ub",String.valueOf(batch[1]),"-n","128","-r","3","-o","json"));
+ if(hex){args.add("--device");args.add(i==5||i==6?"GPUOpenCL,HTP0":"HTP0");args.add("--mmap");args.add("0");}
  ProcessBuilder pb=new ProcessBuilder(args);
+ if(hex){File dsp=new File(ensureStorage(),"hexagon");if(!dsp.isDirectory()&&!dsp.mkdirs())throw new IOException("Cannot create DSP directory");
+ for(String name:getAssets().list("hexagon")){File target=new File(dsp,name);try(InputStream in=getAssets().open("hexagon/"+name);OutputStream out=new FileOutputStream(target)){byte[] buf=new byte[65536];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);}}
+ pb.environment().put("ADSP_LIBRARY_PATH",dsp.getAbsolutePath()+";/vendor/lib/rfsa/adsp;/vendor/dsp;/system/lib/rfsa/adsp");
+ pb.environment().put("GGML_HEXAGON_DEVICES","HTP0");pb.environment().put("GGML_HEXAGON_EXPERIMENTAL","1");
+ report.append("Experimental Hexagon offload requested; CPU fallback possible. Verify HTP execution in logs.\n");
+ }
  pb.directory(getFilesDir());
  pb.environment().remove("GGML_BACKEND_PATH");
  pb.environment().put("LD_LIBRARY_PATH",getApplicationInfo().nativeLibraryDir);
  pb.redirectErrorStream(true);report.append("Starting native benchmark: prompt="+prompt+", batch="+batch[0]+", microbatch="+batch[1]+"; 3 repetitions.\n");show(report.toString());process=pb.start();
  try(BufferedReader reader=new BufferedReader(new InputStreamReader(process.getInputStream()))){String line;while((line=reader.readLine())!=null){if(line.contains("DeviceLost")||line.contains("device lost"))lost=true;report.append(line).append('\n');show(report.toString());}}
- int code=process.waitFor();process=null;report.append("Exit: ").append(code).append(i==0?"":"; inspect Vulkan placement logs; hardware utilization not independently verified").append('\n');show(report.toString());
+ int code=process.waitFor();process=null;report.append("Exit: ").append(code).append(i==0?"":"; inspect backend placement logs; hardware utilization not independently verified").append('\n');show(report.toString());
  if(code==0||!lost||cancelled)break;
  report.append("Vulkan device lost; retrying with smaller batch if available. Failed attempt is not a benchmark result.\n");show(report.toString());
  }
