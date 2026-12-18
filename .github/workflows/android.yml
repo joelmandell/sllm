@@ -50,6 +50,7 @@ jobs:
           for lib in /tmp/llama/pkg-android/llama.cpp/lib/*.so; do
             case "$(basename "$lib")" in
               libggml-htp-*) cp "$lib" "$assets/" ;;
+              libc++.so|libc.so|libm.so|libdl.so|liblog.so|libandroid.so|libstdc++.so) echo "Skipping platform library $lib" ;;
               *) cp "$lib" "$dest/" ;;
             esac
           done
@@ -68,6 +69,10 @@ jobs:
         run: |
           df -h
           free -h
+          for lib in android/app/src/main/jniLibs/arm64-v8a/*.so; do
+            echo "ELF dependencies: $lib"
+            readelf -d "$lib" | grep -E 'NEEDED|SONAME|RUNPATH|RPATH' || true
+          done
           du -ah android/app/src/main/jniLibs android/app/src/main/assets | sort -hr | head -60 || true
           rm -rf /tmp/llama-build /tmp/llama-vulkan /tmp/llama
           df -h
