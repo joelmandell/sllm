@@ -43,7 +43,7 @@ public class MainActivity extends Activity {
  }
  pb.directory(getFilesDir());
  pb.environment().remove("GGML_BACKEND_PATH");
- pb.environment().put("LD_LIBRARY_PATH",getApplicationInfo().nativeLibraryDir+(snap?":/vendor/lib64:/vendor/lib64/egl:/odm/lib64":""));
+ pb.environment().put("LD_LIBRARY_PATH",getApplicationInfo().nativeLibraryDir);
  pb.redirectErrorStream(true);if(snap)report.append("Snapdragon backend requested (OpenCL for GPU modes); vendor library access depends on Android linker policy.\n");
  report.append("Starting native benchmark: prompt="+prompt+", batch="+batch[0]+", microbatch="+batch[1]+"; 3 repetitions.\n");show(report.toString());process=pb.start();
  try(BufferedReader reader=new BufferedReader(new InputStreamReader(process.getInputStream()))){String line;while((line=reader.readLine())!=null){if(line.contains("DeviceLost")||line.contains("device lost"))lost=true;report.append(line).append('\n');show(report.toString());}}
